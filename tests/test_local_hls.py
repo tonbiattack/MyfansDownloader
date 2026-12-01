@@ -64,6 +64,18 @@ def _media_duration(path: Path) -> float:
     return float(result.stdout.strip() or 0)
 
 
+def _damage_payload(path: Path, length: int = 8192) -> None:
+    """Fill the start of the mdat payload with 0xFF so decoding must fail."""
+    data = bytearray(path.read_bytes())
+    index = data.find(b"mdat")
+    if index == -1:
+        raise AssertionError("no mdat box in the generated file")
+    start = index + 8
+    end = min(start + length, len(data))
+    data[start:end] = b"\xff" * (end - start)
+    path.write_bytes(bytes(data))
+
+
 def _build_fixture(folder: Path) -> None:
     """Create three MPEG-TS segments plus media and master playlists."""
     for index in range(SEGMENT_COUNT):
@@ -215,6 +227,18 @@ class LocalHlsDownloadTests(unittest.TestCase):
         fake.write_bytes(payload)
         self.assertFalse(verify_video_file(str(fake)))
         self.assertFalse(verify_video_file(str(self.output / "missing.mp4")))
+
+    def test_damaged_payload_is_not_accepted_as_downloaded(self) -> None:
+        target = self.output / "damaged.mp4"
+        url = self.server.url("master.m3u8")
+        self.assertTrue(download_stream(url, str(target), self.headers, "test-damaged"))
+        _damage_payload(target)
+        self.assertFalse(
+            verify_video_file(str(target)),
+            "a file whose payload is damaged was accepted as playable",
+        )
+        self.assertTrue(download_stream(url, str(target), self.headers, "test-damaged"))
+        self.assertTrue(verify_video_file(str(target)))
 
 
 class FilenameSafetyTests(unittest.TestCase):
