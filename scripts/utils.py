@@ -21,6 +21,10 @@ WINDOWS_RESERVED = {
     *(f"LPT{i}" for i in range(1, 10)),
 }
 
+# Most filesystems (ext4, APFS) limit a single name to 255 *bytes*, while NTFS
+# allows 255 UTF-16 characters. Japanese characters take three UTF-8 bytes, so
+# the character-based max_length alone is not enough.
+FILENAME_BYTE_LIMIT = 255
 RESOLUTION_ORDER = ("uhd", "fhd", "hd", "sd", "ld")
 RESOLUTION_HEIGHTS = {
     "uhd": 2160,
@@ -144,6 +148,34 @@ def get_post_date(post: Dict[str, Any]) -> Optional[dt.datetime]:
     return None
 
 
+def _fit_byte_length(stem: str, ext: str, limit: int = FILENAME_BYTE_LIMIT) -> str:
+    """Trim the stem so ``stem + ext`` fits the filesystem's byte limit.
+
+    ``max_length`` counts characters, but ext4 and most Linux filesystems cap a
+    name at 255 *bytes*. Japanese titles are three bytes per character, so a
+    100-character name can still be rejected with ``OSError: File name too long``.
+    """
+    while stem and len((stem + ext).encode("utf-8")) > limit:
+        stem = stem[:-1]
+    return stem
+
+
+def fit_byte_limit(name: str, keep_suffix: str = "") -> str:
+    """Trim ``name`` so its UTF-8 length fits FILENAME_BYTE_LIMIT.
+
+    ``keep_suffix`` (for example ``"_1.mp4"``) is preserved so a uniqueness
+    counter is never trimmed away.
+    """
+    if len(name.encode("utf-8")) <= FILENAME_BYTE_LIMIT:
+        return name
+    stem = name
+    tail = ""
+    if keep_suffix and name.endswith(keep_suffix) and len(keep_suffix) < len(name):
+        stem = name[: -len(keep_suffix)]
+        tail = keep_suffix
+    return _fit_byte_length(stem, tail) + tail
+
+
 def clean_filename(filename: str, max_length: int = 100) -> str:
     if filename is None:
         return "unnamed"
@@ -161,6 +193,8 @@ def clean_filename(filename: str, max_length: int = 100) -> str:
         stem, ext = os.path.splitext(cleaned)
         keep = max(1, max_length - len(ext))
         cleaned = stem[:keep] + ext
+    stem, ext = os.path.splitext(cleaned)
+    cleaned = _fit_byte_length(stem, ext) + ext
     return cleaned or "unnamed"
 
 
@@ -235,16 +269,30 @@ def disk_has_space(path: str, required_bytes: int) -> bool:
 
 
 def verify_video_file(file_path: str) -> bool:
+    """Return True only when ffprobe can read at least one stream from the file.
+
+    A container that only carries brand/header atoms (for example a truncated
+    ``ftyp`` box) is not playable, so the exit code alone is not enough.
+    """
     if not os.path.isfile(file_path) or os.path.getsize(file_path) <= 0:
         return False
     try:
         result = subprocess.run(
-            ["ffprobe", "-v", "error", file_path],
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "csv=p=0",
+                file_path,
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=60,
         )
-        return result.returncode == 0
+        return result.returncode == 0 and bool(result.stdout.strip())
     except FileNotFoundError:
         return os.path.getsize(file_path) > 1024
     except Exception as exc:

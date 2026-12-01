@@ -98,6 +98,24 @@ class FilenameTests(unittest.TestCase):
             )
             self.assertEqual(name, "u_2024-01-02_1_1.mp4")
 
+    def test_long_japanese_name_fits_255_bytes(self):
+        post = {
+            "id": "1",
+            "title": "あ" * 300,
+            "published_at": "2024-01-02T00:00:00Z",
+            "user": {"username": "山田 太郎"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            name = generate_filename(post, {"pattern": "{creator}_{title}", "separator": "_"}, tmp)
+            self.assertLessEqual(len(name.encode("utf-8")), 255)
+            Path(tmp, name).write_bytes(b"x")  # would raise OSError on ext4 otherwise
+            unique = generate_filename(
+                post, {"pattern": "{creator}_{title}", "separator": "_"}, tmp, unique=True
+            )
+            self.assertLessEqual(len(unique.encode("utf-8")), 255)
+            self.assertTrue(unique.endswith("_1.mp4"))
+            Path(tmp, unique).write_bytes(b"x")
+
     def test_metadata_json_escapes_content(self):
         post = {
             "id": "p1",
