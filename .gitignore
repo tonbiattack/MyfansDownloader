@@ -9,3 +9,5 @@ api_exploration_*.json
 download_state.json
 .pytest_cache/
 ffmpeg.zip
+# Holds the access token: keep the real file out of Git.
+header.txt

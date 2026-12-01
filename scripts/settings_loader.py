@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import configparser
 import os
+import re
 from pathlib import Path
 from typing import Dict
 
@@ -30,11 +31,71 @@ def load_config() -> configparser.ConfigParser:
     return config
 
 
+def _merge_ini(existing_lines: list[str], config: configparser.ConfigParser) -> list[str]:
+    """Rewrite only ``key = value`` lines, keeping comments and blank lines.
+
+    ``configparser.write()`` drops every comment, which used to wipe the
+    explanation block in the tracked ``config.ini`` whenever the Settings page
+    was saved. Removed keys are dropped on purpose (for example a legacy
+    ``auth_token``), and new keys are appended to their section.
+    """
+    key_re = re.compile(r"^([^=;#\s][^=]*?)\s*=\s*(.*)$")
+    section_re = re.compile(r"^\[([^\]]+)\]\s*$")
+    wanted = {name: dict(config.items(name, raw=True)) for name in config.sections()}
+    emitted = {name: set() for name in wanted}
+    seen_sections: set[str] = set()
+    lines: list[str] = []
+    current: str | None = None
+
+    def flush_new_keys(section: str | None) -> None:
+        if not section or section not in wanted:
+            return
+        for key, value in wanted[section].items():
+            if key.lower() not in emitted[section]:
+                lines.append(f"{key} = {value}")
+                emitted[section].add(key.lower())
+
+    for raw in existing_lines:
+        section_match = section_re.match(raw.strip())
+        if section_match:
+            flush_new_keys(current)
+            current = section_match.group(1)
+            seen_sections.add(current)
+            lines.append(raw)
+            continue
+        key_match = key_re.match(raw)
+        if key_match and current is not None:
+            key = key_match.group(1).strip()
+            if key.lower() in wanted.get(current, {}) and key.lower() not in emitted[current]:
+                lines.append(f"{key} = {wanted[current][key.lower()]}")
+                emitted[current].add(key.lower())
+            elif key.lower() in wanted.get(current, {}):
+                continue  # duplicate key: keep only the first rewrite
+            # else: key was removed from the config, drop the line
+            continue
+        lines.append(raw)
+    flush_new_keys(current)
+
+    for section, values in wanted.items():
+        if section in seen_sections:
+            continue
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.append(f"[{section}]")
+        for key, value in values.items():
+            lines.append(f"{key} = {value}")
+    return lines
+
+
 def save_config(config: configparser.ConfigParser) -> Path:
     path = find_config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        config.write(handle)
+    existing_lines: list[str] = []
+    if path.is_file():
+        existing_lines = path.read_text(encoding="utf-8").splitlines()
+    merged = _merge_ini(existing_lines, config)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(merged).rstrip("\n") + "\n")
     return path
 
 
@@ -74,7 +135,9 @@ def current_settings(config: configparser.ConfigParser) -> Dict[str, object]:
         "filename_separator": os.getenv(
             "FILENAME_SEPARATOR", config.get("Filename", "separator", fallback="_")
         ),
-        "auth_token": os.getenv("AUTH_TOKEN", config.get("Settings", "auth_token", fallback="")),
+        # The token must never be read from the tracked config.ini; only the
+        # process environment (or header.txt, handled by scripts.api) may hold it.
+        "auth_token": os.getenv("AUTH_TOKEN", ""),
         "thread_count": thread_count(config),
         "write_metadata": os.getenv(
             "WRITE_METADATA", config.get("Settings", "write_metadata", fallback="0")

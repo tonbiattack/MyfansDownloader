@@ -8,7 +8,9 @@ services:
       - FILENAME_PATTERN={creator}_{date}_{id}
       - FILENAME_SEPARATOR=_
       - THREAD_COUNT=3
-      - AUTH_TOKEN=
+      - WEB_HOST=0.0.0.0
+      - WEB_PORT=5000
+      - AUTH_TOKEN=${AUTH_TOKEN:-}
       - LOG_FILE=/config/myfans_downloader.log
       - SEGMENT_DOWNLOAD_THREADS=8
       - WRITE_METADATA=0
