@@ -58,6 +58,17 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM Check ffmpeg (required for saving videos)
+where ffmpeg >nul 2>&1
+if errorlevel 1 (
+    echo.
+    echo WARNING: ffmpeg was not found on PATH.
+    echo Videos cannot be saved without ffmpeg.
+    echo Install it, then reopen the terminal:
+    echo   winget install --id Gyan.FFmpeg
+    echo.
+)
+
 REM Clean up
 if exist python_installer.exe del python_installer.exe
 

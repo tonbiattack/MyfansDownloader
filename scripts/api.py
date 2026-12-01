@@ -52,7 +52,11 @@ def read_headers_from_file(filename: str = "header.txt") -> Dict[str, str]:
     if not os.path.isabs(filename) and not os.path.isfile(filename):
         path = str(find_header_file(os.path.basename(filename)))
     if not os.path.isfile(path):
-        raise FileNotFoundError(f"Header file not found at {path}")
+        path = ensure_header_file(path)
+        logger.warning(
+            "Created %s with an empty token. Set your access token there or via AUTH_TOKEN.",
+            path,
+        )
     with open(path, "r", encoding="utf-8") as handle:
         headers = parse_header_lines(handle.read())
 
@@ -104,6 +108,32 @@ def write_auth_token(token: str, filename: str = "header.txt") -> None:
     with open(path, "w", encoding="utf-8") as handle:
         for key, value in existing.items():
             handle.write(f"{key}: {value}\n")
+
+
+DEFAULT_HEADER_TEMPLATE = (
+    "authorization: Token token=\n"
+    f"user-agent: {DEFAULT_USER_AGENT}\n"
+    "google-ga-data: event328\n"
+)
+
+
+def ensure_header_file(filename: str = "header.txt") -> str:
+    """Create an empty header.txt template when the user has none yet.
+
+    The file holds the access token, so it is intentionally not tracked by Git
+    (see ``.gitignore``). This keeps first-run setup working without shipping a
+    credential file in the repository.
+    """
+    path = filename
+    if not os.path.isabs(filename) and not os.path.isfile(filename):
+        path = str(find_header_file(os.path.basename(filename)))
+    if os.path.isfile(path):
+        return path
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(DEFAULT_HEADER_TEMPLATE)
+    logger.info("Created header template at %s", path)
+    return path
 
 
 def make_session(headers: Optional[Dict[str, str]] = None, pool_size: int = 16) -> requests.Session:

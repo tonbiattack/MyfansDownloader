@@ -7,7 +7,7 @@ import re
 from threading import Lock
 from typing import Any, Dict, Optional
 
-from scripts.utils import clean_filename, get_post_date
+from scripts.utils import clean_filename, fit_byte_limit, get_post_date
 
 filename_lock = Lock()
 generated_filenames = set()
@@ -94,6 +94,8 @@ def generate_filename(
         filename = f"{filename}_{index}"
     if not filename.lower().endswith(ext.lower()):
         filename += ext
+    # clean_filename() cannot see the extension yet, so enforce the byte cap here.
+    filename = fit_byte_limit(filename, ext)
 
     candidate = filename
     if unique:
@@ -102,7 +104,8 @@ def generate_filename(
         folder = output_folder or ""
         with filename_lock:
             while candidate in generated_filenames or (folder and os.path.exists(os.path.join(folder, candidate))):
-                candidate = f"{base_name}_{counter}{file_ext}"
+                suffix = f"_{counter}{file_ext}"
+                candidate = fit_byte_limit(f"{base_name}{suffix}", suffix)
                 counter += 1
             generated_filenames.add(candidate)
     return candidate

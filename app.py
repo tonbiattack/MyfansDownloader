@@ -8,7 +8,7 @@ from queue import Empty, Queue
 import requests
 
 import scripts.myfans_dl as downloader
-from scripts.api import has_auth_token, read_headers_from_file, write_auth_token
+from scripts.api import ensure_header_file, has_auth_token, read_headers_from_file, write_auth_token
 from scripts.download_state import DownloadState
 from scripts.paths import ensure_dir, log_file_path
 from scripts.settings_loader import current_settings, load_config, save_config
@@ -166,12 +166,18 @@ def settings_api():
             os.environ["WRITE_METADATA"] = config.get("Settings", "write_metadata")
         token = (data.get("auth_token") or "").strip()
         if token:
-            config.set("Settings", "auth_token", token)
+            # Never persist the token in config.ini: that file is tracked by Git and
+            # any accidental commit would leak the credential. header.txt is
+            # git-ignored and AUTH_TOKEN stays in memory for this process.
             os.environ["AUTH_TOKEN"] = token
             try:
+                ensure_header_file("header.txt")
                 write_auth_token(token)
             except OSError as exc:
                 logger.warning("Could not write header.txt: %s", exc)
+        if config.has_option("Settings", "auth_token"):
+            # Drop tokens saved by older versions so they do not stay in plain text.
+            config.remove_option("Settings", "auth_token")
         os.environ["FILENAME_PATTERN"] = config.get("Filename", "pattern")
         os.environ["FILENAME_SEPARATOR"] = config.get("Filename", "separator")
         os.environ["THREAD_COUNT"] = config.get("Threads", "threads")
@@ -190,5 +196,35 @@ def settings_api():
     return jsonify(settings)
 
 
+def _warn_about_legacy_token() -> None:
+    """Warn when an older version stored the token in the tracked config.ini."""
+    config = load_config()
+    if not config.has_option("Settings", "auth_token"):
+        return
+    if not (config.get("Settings", "auth_token") or "").strip():
+        return
+    logger.warning(
+        "config.ini still contains auth_token in plain text. "
+        "Delete that line and set the token from the Settings page or AUTH_TOKEN."
+    )
+
+
+def _web_host() -> str:
+    """Bind to localhost by default so the UI is not reachable from the LAN.
+
+    Docker sets WEB_HOST=0.0.0.0 because the container has to accept the
+    forwarded port; publish it on the loopback interface there instead.
+    """
+    return os.getenv("WEB_HOST", "").strip() or "127.0.0.1"
+
+
+def _web_port() -> int:
+    try:
+        return int(os.getenv("WEB_PORT", "5000"))
+    except ValueError:
+        return 5000
+
+
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
+    _warn_about_legacy_token()
+    app.run(host=_web_host(), port=_web_port())
